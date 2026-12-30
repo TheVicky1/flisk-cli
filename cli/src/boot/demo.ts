@@ -127,6 +127,11 @@ async function resetDemoFolders(input: DemoBootstrapInput): Promise<number> {
             `the local demo supervisor (pid ${result.supervisorPid ?? "unknown"}) is still running`,
           );
         }
+        if (result.survivingServices?.length) {
+          throw new Error(
+            `could not stop running services (${result.survivingServices.map((entry) => `${entry.name} pid ${entry.pid}`).join(", ")})`,
+          );
+        }
         if (result.unverified?.length) {
           throw new Error(
             `could not verify running processes (${result.unverified.map((entry) => `${entry.name} pid ${entry.pid}`).join(", ")})`,

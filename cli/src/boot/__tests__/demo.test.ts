@@ -825,6 +825,15 @@ describe("runDemoBootstrap --reset", () => {
       expected: "supervisor (pid 4321) is still running",
     },
     {
+      name: "a recorded service survives stop",
+      result: {
+        wasRunning: true,
+        services: [] as string[],
+        survivingServices: [{ name: "api", pid: 9012 }],
+      },
+      expected: "could not stop running services (api pid 9012)",
+    },
+    {
       name: "live processes cannot be verified",
       result: {
         wasRunning: false,
