@@ -91,7 +91,8 @@ vi.mock("../../utils/native-demo.js", () => ({
   runNativeDemo: mocks.runNativeDemo,
 }));
 
-vi.mock("../../utils/native-runtime.js", () => ({
+vi.mock("../../utils/native-runtime.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/native-runtime.js")>()),
   stopNativeRun: mocks.stopNativeRun,
 }));
 
