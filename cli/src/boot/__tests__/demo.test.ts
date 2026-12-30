@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { showDemoHelp } from "../../commands/help.js";
 import { ExitSignal } from "../../test-support/cli-exit.js";
 import { parseDemoRootOptions } from "../../utils/demo-args.js";
+import type { NativeStopResult } from "../../utils/native-runtime.js";
 import {
   countFiles,
   countLabel,
@@ -56,6 +57,12 @@ const mocks = vi.hoisted(() => ({
     stop: vi.fn(),
   },
   stopDemoStack: vi.fn(async () => true),
+  stopNativeRun: vi.fn(
+    async (): Promise<NativeStopResult> => ({
+      wasRunning: false,
+      services: [],
+    }),
+  ),
   shouldMarkDemoFolder: vi.fn(() => false),
   markDemoFolder: vi.fn(),
   readProjectName: vi.fn(() => undefined as string | undefined),
@@ -82,6 +89,10 @@ vi.mock("../../utils/native-demo.js", () => ({
   nativeDemoReason: mocks.nativeDemoReason,
   isNativeDemoFolder: mocks.isNativeDemoFolder,
   runNativeDemo: mocks.runNativeDemo,
+}));
+
+vi.mock("../../utils/native-runtime.js", () => ({
+  stopNativeRun: mocks.stopNativeRun,
 }));
 
 vi.mock("../../utils/cli-invocation.js", () => ({ cliInvocation: mocks.cliInvocation }));
@@ -744,15 +755,94 @@ describe("runDemoBootstrap --reset", () => {
     expect(existsSync(docker)).toBe(true);
   });
 
-  it("removes a native demo folder detected by its marker", async () => {
+  it("stops a native demo before removing its folder (#1423)", async () => {
     const native = join(home, ".flisk", "flisk-demo-native");
     mkdirSync(join(native, ".flisk"), { recursive: true });
     writeFileSync(join(native, ".flisk", "demo-native.json"), "{}\n");
     mocks.isNativeDemoFolder.mockImplementation((dir: string) => dir === native);
+    mocks.stopNativeRun.mockResolvedValueOnce({
+      wasRunning: true,
+      services: ["api", "kitchen", "web"],
+      supervisorPid: 1234,
+    });
 
     expect(await runDemoBootstrap(resetInput())).toBe(0);
     expect(mocks.stopDemoStack).not.toHaveBeenCalled();
+    expect(mocks.stopNativeRun).toHaveBeenCalledWith(native);
     expect(existsSync(native)).toBe(false);
+  });
+
+  it("stops both Docker and native stacks when a folder carries both markers (#1423)", async () => {
+    const both = join(workdir, "both-demo");
+    mkdirSync(join(both, ".flisk"), { recursive: true });
+    writeFileSync(join(both, ".flisk", "demo-docker.json"), "{}\n");
+    writeFileSync(join(both, ".flisk", "demo-native.json"), "{}\n");
+    mocks.isNativeDemoFolder.mockImplementation((dir: string) => dir === both);
+
+    expect(
+      await runDemoBootstrap(
+        resetInput({
+          rootOptions: {
+            keep: false,
+            reset: true,
+            help: false,
+            yes: true,
+            template: "demo",
+            dir: "both-demo",
+          },
+        }),
+      ),
+    ).toBe(0);
+    expect(mocks.stopDemoStack).toHaveBeenCalledWith(both);
+    expect(mocks.stopNativeRun).toHaveBeenCalledWith(both);
+    expect(existsSync(both)).toBe(false);
+  });
+
+  it("deletes nothing when stopping a native demo fails (#1423)", async () => {
+    const docker = join(home, ".flisk", "flisk-demo");
+    const native = join(home, ".flisk", "flisk-demo-native");
+    mkdirSync(join(docker, ".flisk"), { recursive: true });
+    writeFileSync(join(docker, ".flisk", "demo-docker.json"), "{}\n");
+    mkdirSync(join(native, ".flisk"), { recursive: true });
+    writeFileSync(join(native, ".flisk", "demo-native.json"), "{}\n");
+    mocks.isNativeDemoFolder.mockImplementation((dir: string) => dir === native);
+    mocks.stopNativeRun.mockRejectedValueOnce(new Error("native stop failed"));
+
+    expect(await runDemoBootstrap(resetInput())).toBe(1);
+    expect(existsSync(docker)).toBe(true);
+    expect(existsSync(native)).toBe(true);
+  });
+
+  it.each([
+    {
+      name: "the supervisor survives SIGKILL",
+      result: {
+        wasRunning: true,
+        services: [] as string[],
+        supervisorPid: 4321,
+        supervisorSurvived: true,
+      },
+      expected: "supervisor (pid 4321) is still running",
+    },
+    {
+      name: "live processes cannot be verified",
+      result: {
+        wasRunning: false,
+        services: [] as string[],
+        unverified: [{ name: "api", pid: 5678 }],
+      },
+      expected: "could not verify running processes (api pid 5678)",
+    },
+  ])("deletes nothing when $name (#1423)", async ({ result, expected }) => {
+    const native = join(home, ".flisk", "flisk-demo-native");
+    mkdirSync(join(native, ".flisk"), { recursive: true });
+    writeFileSync(join(native, ".flisk", "demo-native.json"), "{}\n");
+    mocks.isNativeDemoFolder.mockImplementation((dir: string) => dir === native);
+    mocks.stopNativeRun.mockResolvedValueOnce(result);
+
+    expect(await runDemoBootstrap(resetInput())).toBe(1);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(expected));
+    expect(existsSync(native)).toBe(true);
   });
 });
 

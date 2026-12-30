@@ -84,10 +84,21 @@ async function resetDemoFolders(input) {
         return 1;
     }
     for (const folder of folders) {
-        if (!existsSync(join(folder, dockerMarker)))
-            continue;
+        const isDocker = existsSync(join(folder, dockerMarker));
+        const isNative = isNativeDemoFolder(folder);
         try {
-            await stopDemoStack(folder);
+            if (isDocker)
+                await stopDemoStack(folder);
+            if (isNative) {
+                const { stopNativeRun } = await import("../utils/native-runtime.js");
+                const result = await stopNativeRun(folder);
+                if (result.supervisorSurvived) {
+                    throw new Error(`the local demo supervisor (pid ${result.supervisorPid ?? "unknown"}) is still running`);
+                }
+                if (result.unverified?.length) {
+                    throw new Error(`could not verify running processes (${result.unverified.map((entry) => `${entry.name} pid ${entry.pid}`).join(", ")})`);
+                }
+            }
         }
         catch (error) {
             console.error(chalk.red(`❌ Could not stop the demo stack in ${folder}: ${error.message}`));
