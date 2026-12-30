@@ -824,6 +824,7 @@ describe("runDemoBootstrap --reset", () => {
         supervisorSurvived: true,
       },
       expected: "supervisor (pid 4321) is still running",
+      expectedHint: "Stop pid 4321 yourself, then try again.",
     },
     {
       name: "a recorded service survives stop",
@@ -833,6 +834,7 @@ describe("runDemoBootstrap --reset", () => {
         survivingServices: [{ name: "api", pid: 9012 }],
       },
       expected: "could not stop running services (api pid 9012)",
+      expectedHint: "Stop those processes yourself (pid 9012), then try again.",
     },
     {
       name: "live processes cannot be verified",
@@ -842,8 +844,9 @@ describe("runDemoBootstrap --reset", () => {
         unverified: [{ name: "api", pid: 5678 }],
       },
       expected: "could not verify running processes (api pid 5678)",
+      expectedHint: "Check and stop those processes yourself (pid 5678)",
     },
-  ])("deletes nothing when $name (#1423)", async ({ result, expected }) => {
+  ])("deletes nothing when $name (#1423)", async ({ result, expected, expectedHint }) => {
     const native = join(home, ".flisk", "flisk-demo-native");
     mkdirSync(join(native, ".flisk"), { recursive: true });
     writeFileSync(join(native, ".flisk", "demo-native.json"), "{}\n");
@@ -852,6 +855,10 @@ describe("runDemoBootstrap --reset", () => {
 
     expect(await runDemoBootstrap(resetInput())).toBe(1);
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining(expected));
+    if (expectedHint) {
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining(expectedHint));
+      expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining("Run `flisk down`"));
+    }
     expect(existsSync(native)).toBe(true);
   });
 });
